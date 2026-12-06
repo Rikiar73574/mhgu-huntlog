@@ -967,7 +967,7 @@ fn draw_pixel_icon(
     }
 }
 fn monster_label(m:&monsters::Monster,config:&Config)->&'static str {
-    if m.object==0 {"Rathalos (preview)"} else if !m.revealed && !config.show_undiscovered_name {"???"} else {monsters::name(m.species).unwrap_or("???")}
+    if !m.revealed && !config.show_undiscovered_name {"???"} else {monsters::name(m.species).unwrap_or("???")}
 }
 fn status_rows(m: &monsters::Monster)->usize {
     if !m.selected || !m.revealed {return 0;}
@@ -1894,12 +1894,6 @@ fn draw_dps() {
     let key=focus.and_then(|object|monsters.entries[..monsters.count].iter().find(|m|m.object==object).map(|m|(m.network,m.species))).unwrap_or((u16::MAX,0));
     if let Some(shared)=peer_hud::meter(key.0,key.1){let visible=dps.visible;dps=shared;dps.visible=visible;}
     if !dps.visible || !dps.active || dps.total == 0 { dps.count=0; }
-    if monsters.count==0 && dps.count==0 && forge::graphics::Graphics::is_menu_visible() {
-        monsters.count=1;
-        monsters.entries[0]=monsters::Monster {selected:true,revealed:true,room:3,weakness:8,species:2,hp:3850,max_hp:6000,rage:2520.0,ailments:[(60,150),(0,0),(0,0),(0,0),(0,0),(0,0),(0,0)],..monsters::Monster::default()};
-        dps.count=1;dps.total=2150;dps.elapsed=42.0;
-        dps.owners[0]=OwnerDps {local:true,damage:2150,slot:0,color:0,weapon:0,..OwnerDps::EMPTY};
-    }
     if monsters.count==0 && dps.count==0 {return;}
     let state = STATE.with(|state| state.snapshot());
     if !state.config.enabled { return; }
@@ -1935,7 +1929,6 @@ fn draw_settings_body() {
     imgui::text("History records even with the HUD disabled. File: hunter_hunts.jsonl");
     imgui::text("DPS follows the selected large monster; small monsters are excluded.");
     imgui::text_wrapped(c"Follows your target-camera selection. Spoiler options are opt-in.");
-    imgui::text_wrapped(c"Town preview shows example monster and DPS data while this menu is open.");
     if !INSTALLED.load(Ordering::Acquire) {
         imgui::text("DPS hooks unavailable. Monster HUD remains available; see Forge log.");
     }
@@ -2017,7 +2010,7 @@ fn draw_settings_body() {
                 }
             }
         }
-        imgui::text("Menu changes preview live. Font changes need save and restart.");
+        imgui::text("Changes apply to the live hunt HUD. Font changes need save and restart.");
         let reset = plugin_config::footer(
             edit,
             Config::DEFAULT,

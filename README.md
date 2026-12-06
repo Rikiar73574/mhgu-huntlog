@@ -124,3 +124,19 @@ See [validation and limits](docs/validation.md) and
 upstream code, game content, fonts and desktop libraries retain their notices.
 
 Linux desktop archives use the system C++ runtime and fontconfig, so newer graphics drivers and system fonts remain compatible. Build on the oldest supported distribution; the release targets glibc 2.35 or newer.
+
+## Quick mod releases
+
+Commit the tested plugin changes, then publish the existing binary:
+
+```sh
+python3 tools/release.py v0.2.7 --notes-file docs/release.md --sha256 TESTED_NRO_SHA256
+```
+
+The script packages `build/hunter_hud.nro`, checks its layout and checksums,
+pushes main and the tag atomically, uploads a draft, downloads and verifies the
+assets, then publishes it as latest. It never builds, launches the game, commits,
+or overwrites an existing release. GitHub CLI authentication is required.
+Use `--dry-run` to check packaging without publishing. For unchanged desktop
+archives or a separately prepared source ZIP, pass each file with `--asset`;
+those assets are also checksummed and verified after upload.

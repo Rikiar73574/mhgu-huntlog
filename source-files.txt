@@ -151,3 +151,5 @@ tools/verify_game_target_arm.py
 tools/verify_peer_vsock.py
 tools/verify_timer_arm.py
 tools/website.py
+tests/test_release.py
+tools/release.py
