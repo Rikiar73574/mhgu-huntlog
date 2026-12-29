@@ -971,7 +971,7 @@ fn monster_label(m:&monsters::Monster,config:&Config)->&'static str {
 }
 fn status_rows(m: &monsters::Monster)->usize {
     if !m.selected || !m.revealed {return 0;}
-    (m.ailments.iter().copied().enumerate().filter(|&(i,p)|status_events::buildup_visible(i,p)).count()+usize::from(m.rage>0.0)+3)/4+usize::from(m.charge.is_some())
+    (m.ailments.iter().copied().enumerate().filter(|&(i,p)|status_events::buildup_visible(i,p)).count()+usize::from(m.rage>0.0)+3)/4+usize::from(m.charge.is_some())+usize::from(m.missing_owner)
 }
 fn detail_rows(m:&monsters::Monster,c:&Config)->usize {
     usize::from(c.show_location) + usize::from(c.show_weakness && m.weakness!=0)
@@ -1363,6 +1363,10 @@ fn draw_panel_scaled(dps:&DpsState,config:&Config,display:DisplayArea,monsters:&
                 draw.add_rect_filled(ImVec2::new(left,text_y+1.0*scale),ImVec2::new(right,text_y+4.0*scale),imgui::color(62,68,76,255),0.0);
                 draw.add_rect_filled(ImVec2::new(left,text_y+1.0*scale),ImVec2::new(left+(right-left)*f32::from(points)/100.0,text_y+4.0*scale),color,0.0);
             }
+            text_y+=status_h;
+        }
+        if m.missing_owner {
+            draw.add_text_with_font(&font,font_size*0.75,ImVec2::new(x+pad,text_y-5.0*scale),imgui::color(178,186,196,255),"KO / EXH / MNT: no owner data");
             text_y+=status_h;
         }
         for group in tokens[..n].chunks(4) {

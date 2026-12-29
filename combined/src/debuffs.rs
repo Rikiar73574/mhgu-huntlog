@@ -37,6 +37,8 @@ pub fn remaining(m:&impl Memory,icon:Icon)->Option<u32>{
  if !pointer(icon.actor){return None;}
  let mappings:&[(u32,u32,u32)]=match icon.group{
   0=>&[
+   // Snowman: icon entry 6; main+0x29d288 counts down +0x2928.
+   (0x80,0,0x2928),
    // Stench: main+0x29f358 tests the remaining timer via main+0x2f5508.
    (0x800,0,0x28dc),
    // Bubble's native icon combines three variants, all using +0x2944.

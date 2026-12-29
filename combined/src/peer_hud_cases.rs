@@ -58,7 +58,8 @@ fn snapshot(object: u32) -> monsters::Snapshot {
         network: 7,
         species: 60,
         hp: 100,
-        ailments: [(1, 10), (2, 20), (3, 30), (0, 100), (22, 150), (31, 200)],
+        missing_owner: false,
+        ailments: [(1, 10), (2, 20), (3, 30), (0, 100), (22, 150), (31, 200), (0, 0)],
     };
     s
 }
@@ -218,15 +219,15 @@ fn guest_uses_only_ai_owner_report_and_hides_expired_thresholds() {
     step(&mem, &mut monsters, 1, 42, 10., 0.);
     inject(remote(0, 1, 120));
     step(&mem, &mut monsters, 1, 42, 10., 0.);
-    assert_eq!(monsters.entries[0].ailments[3..], [(0, 0); 3]);
+    assert_eq!(monsters.entries[0].ailments[3..6], [(0, 0); 3]);
     inject(remote(2, 1, 400));
     step(&mem, &mut monsters, 1, 42, 10., 0.01);
     assert_eq!(
-        monsters.entries[0].ailments[3..],
+        monsters.entries[0].ailments[3..6],
         [(0, 100), (22, 150), (31, 200)]
     );
     step(&mem, &mut monsters, 1, 42, 11.5, 1.5);
-    assert_eq!(monsters.entries[0].ailments[3..], [(0, 0); 3]);
+    assert_eq!(monsters.entries[0].ailments[3..6], [(0, 0); 3]);
     assert_eq!(
         monsters.entries[0].ailments[..3],
         [(1, 10), (2, 20), (3, 30)]
@@ -243,7 +244,7 @@ fn local_ai_owner_keeps_native_status_values() {
     inject(remote(0, 1, 120));
     step(&mem, &mut monsters, 1, 42, 10., 0.);
     assert_eq!(
-        monsters.entries[0].ailments[3..],
+        monsters.entries[0].ailments[3..6],
         [(0, 100), (22, 150), (31, 200)]
     );
 }
@@ -345,7 +346,7 @@ fn two_actual_adapters_share_canonical_totals_with_distinct_object_pointers() {
     assert_eq!(guest.displayed(7, 60).total, 90);
     assert_eq!((host.local.total, guest.local.total), (150, 930));
     assert_eq!(
-        guest.monsters.entries[0].ailments[3..],
+        guest.monsters.entries[0].ailments[3..6],
         [(0, 100), (22, 150), (31, 200)]
     );
     for _ in 0..3 {
@@ -379,7 +380,7 @@ fn solo_native_ai_owner_is_untouched() {
     step(&mem, &mut monsters, 1, 42, 10., 0.);
     assert!(meter(u16::MAX, 0).is_none());
     assert_eq!(
-        monsters.entries[0].ailments[3..],
+        monsters.entries[0].ailments[3..6],
         [(0, 100), (22, 150), (31, 200)]
     );
 }

@@ -122,3 +122,14 @@ const P:u32=0x10000000;const E:u32=0x11000000;const S:u32=0x12000000;
   m.float(P+0x2944,frames);assert_eq!(debuffs::remaining(&m,bubble),None);
  }
 }
+
+#[test]fn snowman_icon_uses_native_remaining_time(){
+ let mut m=Mem(BTreeMap::new());
+ let snow=debuffs::Icon{node:S,actor:P,group:0,low:0x80,high:0,frame:0};
+ for (frames,expected) in [(1800.0,Some(30)),(1740.0,Some(29)),(900.0,Some(15)),(60.1,Some(2)),(0.5,Some(1)),(0.0,None),(-1.0,None),(f32::NAN,None),(f32::INFINITY,None)]{
+  m.float(P+0x2928,frames);assert_eq!(debuffs::remaining(&m,snow),expected);
+ }
+ m.float(P+0x2928,1800.0);
+ assert_eq!(debuffs::remaining(&m,debuffs::Icon{low:0x80|0x800,..snow}),None);
+ assert_eq!(debuffs::remaining(&m,debuffs::Icon{group:3,..snow}),None);
+}

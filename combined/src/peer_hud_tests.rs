@@ -118,7 +118,8 @@ mod monsters {
         pub network: u16,
         pub species: u16,
         pub hp: i32,
-        pub ailments: [(i16, i16); 6],
+        pub missing_owner: bool,
+        pub ailments: [(i16, i16); 7],
     }
     impl Monster {
         pub const EMPTY: Self = Self {
@@ -126,7 +127,8 @@ mod monsters {
             network: 0,
             species: 0,
             hp: 0,
-            ailments: [(0, 0); 6],
+            missing_owner: false,
+            ailments: [(0, 0); 7],
         };
     }
     #[derive(Clone, Copy)]

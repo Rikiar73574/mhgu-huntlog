@@ -24,6 +24,7 @@ struct Runtime {
     slot: u8,
     peers: u8,
     send_in: f32,
+    hp_in: f32,
     sequence: u32,
     identities: [Identity; 16],
     leader: Option<(u8, u64)>,
@@ -42,6 +43,7 @@ impl Runtime {
             slot: 0,
             peers: 0,
             send_in: 0.0,
+            hp_in: 0.0,
             sequence: 0,
             identities: [Identity::EMPTY; 16],
             leader: None,
@@ -57,6 +59,7 @@ impl Runtime {
         self.run = 0;
         self.quest = 0;
         self.send_in = 0.0;
+        self.hp_in = 0.0;
         self.identities.fill(Identity::EMPTY);
         self.leader = None;
         self.stamp = None;
@@ -83,6 +86,35 @@ impl Runtime {
                     species: m.species,
                 };
             }
+        }
+    }
+    // Separate short datagrams keep the original DPS/status stream compatible.
+    fn publish_hp(&mut self, m: &impl Memory, quest_ms: u32, monsters: &monsters::Snapshot) {
+        let mut health = peer::Health::EMPTY;
+        for monster in &monsters.entries[..monsters.count] {
+            if m.u8(monster.object + 0x7420) == Some(1)
+                && m.u8(monster.object + 0x7424) == Some(self.slot)
+            {
+                health.entries[health.count as usize] =
+                    (monster.network, monster.species, monster.hp);
+                let rows = health
+                    .buildup
+                    .get_or_insert([[(0, 0); 7]; peer::MAX_STATUSES]);
+                rows[health.count as usize] = monster.ailments;
+                health.count += 1;
+            }
+        }
+        if health.count > 0 {
+            self.sequence = self.sequence.wrapping_add(1);
+            self.transport.send(&peer::Frame {
+                health,
+                quest: self.quest,
+                elapsed_ms: quest_ms,
+                epoch: self.run,
+                sequence: self.sequence,
+                slot: self.slot,
+                ..peer::Frame::EMPTY
+            });
         }
     }
     fn publish(&mut self, m: &impl Memory, quest_ms: u32, monsters: &monsters::Snapshot) {
@@ -204,12 +236,12 @@ pub fn update(
             if observation == Observation::Town {
                 s.clear();
             }
-            hide_missing(m, &s.cache, s.peers, monsters);
+            apply_owner_reports(m, &s.cache, s.peers, monsters);
             return;
         };
         let Some((slot, peers)) = party(m, base) else {
             s.clear();
-            hide_missing(m, &s.cache, s.peers, monsters);
+            apply_owner_reports(m, &s.cache, s.peers, monsters);
             return;
         };
         if s.run != run.max(1) || s.quest != id || s.slot != slot {
@@ -229,36 +261,52 @@ pub fn update(
                 }
             }
         }
+        s.hp_in -= seconds;
+        if s.hp_in <= 0.0 {
+            s.hp_in = 0.1;
+            s.publish_hp(m, quest_ms, monsters);
+        }
         s.send_in -= seconds;
         if s.send_in <= 0.0 {
             s.send_in = 0.25;
             s.publish(m, quest_ms, monsters);
         }
         s.refresh_meters();
-        hide_missing(m, &s.cache, s.peers, monsters);
+        apply_owner_reports(m, &s.cache, s.peers, monsters);
     });
 }
 // Only the monster's current AI owner can supply buildup. Expired or absent
 // reports remove the three rows instead of presenting stale replica zeros.
-fn hide_missing(
+fn apply_owner_reports(
     m: &impl Memory,
     cache: &peer::Cache,
     peers: u8,
     monsters: &mut monsters::Snapshot,
 ) {
     for monster in &mut monsters.entries[..monsters.count] {
+        monster.missing_owner = false;
         if m.u8(monster.object + 0x7420) == Some(1) {
             continue;
         }
-        let report = m
+        let owner = m
             .u8(monster.object + 0x7424)
-            .filter(|&slot| slot < 4 && peers & (1 << slot) != 0)
-            .and_then(|slot| cache.owner(slot))
-            .and_then(|frame| {
-                frame.statuses[..frame.status_count as usize]
-                    .iter()
-                    .find(|s| s.network == monster.network && s.species == monster.species)
-            });
+            .filter(|&slot| slot < 4 && peers & (1 << slot) != 0);
+        if let Some((hp, buildup)) =
+            owner.and_then(|slot| cache.vitals(slot, monster.network, monster.species))
+        {
+            // A newer native hit or death can arrive before the next owner packet.
+            monster.hp = monster.hp.min(hp);
+            if let Some(pairs) = buildup {
+                monster.ailments = *pairs;
+                continue;
+            }
+        }
+        let report = owner.and_then(|slot| cache.owner(slot)).and_then(|frame| {
+            frame.statuses[..frame.status_count as usize]
+                .iter()
+                .find(|s| s.network == monster.network && s.species == monster.species)
+        });
+        monster.missing_owner = report.is_none() && monster.hp > 0 && peers.count_ones() > 1;
         for i in 0..3 {
             monster.ailments[i + 3] = report.map_or((0, 0), |s| s.pairs[i]);
         }

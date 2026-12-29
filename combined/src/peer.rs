@@ -55,7 +55,21 @@ impl Status {
     };
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Health {
+    pub buildup: Option<[[(i16, i16); 7]; MAX_STATUSES]>,
+    pub count: u8,
+    pub entries: [(u16, u16, i32); MAX_STATUSES],
+}
+impl Health {
+    pub const EMPTY: Self = Self {
+        count: 0,
+        entries: [(0, 0, 0); MAX_STATUSES],
+        buildup: None,
+    };
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Frame {
+    pub health: Health,
     pub quest: u32,
     pub elapsed_ms: u32,
     pub epoch: u64,
@@ -68,6 +82,7 @@ pub struct Frame {
 }
 impl Frame {
     pub const EMPTY: Self = Self {
+        health: Health::EMPTY,
         quest: 0,
         elapsed_ms: 0,
         epoch: 0,
@@ -86,6 +101,28 @@ fn valid(f: &Frame) -> bool {
         || f.elapsed_ms > MAX_ELAPSED
         || f.epoch == 0
     {
+        return false;
+    }
+    if f.health.count != 0 {
+        return f.meter_count == 0
+            && f.status_count == 0
+            && f.health.count as usize <= MAX_STATUSES
+            && f.health.buildup.as_ref().is_none_or(|rows| {
+                rows[..f.health.count as usize]
+                    .iter()
+                    .flatten()
+                    .all(|&(value, limit)| value >= 0 && value <= limit)
+            })
+            && f.health.entries[..f.health.count as usize]
+                .iter()
+                .enumerate()
+                .all(|(i, &(id, _, hp))| {
+                    id < 10000
+                        && (0..=200000).contains(&hp)
+                        && !f.health.entries[..i].iter().any(|e| e.0 == id)
+                });
+    }
+    if f.health.buildup.is_some() {
         return false;
     }
     for (i, m) in f.meters[..f.meter_count as usize].iter().enumerate() {
@@ -162,20 +199,40 @@ pub fn encode(f: &Frame, out: &mut [u8]) -> Option<usize> {
     if !valid(f) {
         return None;
     }
-    let size = 28 + f.meter_count as usize * 201 + f.status_count as usize * 16;
+    let size = 28
+        + f.health.count as usize * if f.health.buildup.is_some() { 36 } else { 8 }
+        + f.meter_count as usize * 201
+        + f.status_count as usize * 16;
     if out.len() < size {
         return None;
     }
     let mut w = Writer { b: out, p: 0 };
     w.put(b"HLOG");
-    w.u8(1);
+    w.u8(if f.health.count == 0 {
+        1
+    } else if f.health.buildup.is_some() {
+        3
+    } else {
+        2
+    });
     w.u32(f.quest);
     w.u32(f.elapsed_ms);
     w.u64(f.epoch);
     w.u32(f.sequence);
     w.u8(f.slot);
     w.u8(f.meter_count);
-    w.u8(f.status_count);
+    w.u8(f.status_count + f.health.count);
+    for &(id, species, hp) in &f.health.entries[..f.health.count as usize] {
+        w.u16(id);
+        w.u16(species);
+        w.u32(hp as u32);
+    }
+    if let Some(rows) = &f.health.buildup {
+        for &(value, limit) in rows[..f.health.count as usize].iter().flatten() {
+            w.u16(value as u16);
+            w.u16(limit as u16);
+        }
+    }
     for m in &f.meters[..f.meter_count as usize] {
         w.u16(m.network);
         w.u16(m.species);
@@ -230,9 +287,10 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
         return None;
     }
     let mut r = Reader { b: bytes, p: 0 };
-    if &r.get::<4>()? != b"HLOG" || r.u8()? != 1 {
+    if &r.get::<4>()? != b"HLOG" {
         return None;
     }
+    let version = r.u8()?;
     let mut f = Frame::EMPTY;
     f.quest = r.u32()?;
     f.elapsed_ms = r.u32()?;
@@ -242,6 +300,24 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
     f.meter_count = r.u8()?;
     f.status_count = r.u8()?;
     if f.meter_count as usize > MAX_METERS || f.status_count as usize > MAX_STATUSES {
+        return None;
+    }
+    if matches!(version, 2 | 3) {
+        if f.meter_count != 0 || f.status_count == 0 {
+            return None;
+        }
+        f.health.count = f.status_count;
+        f.status_count = 0;
+        for entry in &mut f.health.entries[..f.health.count as usize] {
+            *entry = (r.u16()?, r.u16()?, r.u32()? as i32);
+        }
+        if version == 3 {
+            let rows = f.health.buildup.insert([[(0, 0); 7]; MAX_STATUSES]);
+            for pair in rows[..f.health.count as usize].iter_mut().flatten() {
+                *pair = (r.u16()? as i16, r.u16()? as i16);
+            }
+        }
+    } else if version != 1 {
         return None;
     }
     for m in &mut f.meters[..f.meter_count as usize] {
@@ -275,6 +351,7 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
 /// Sequence history survives expiry so delayed duplicates cannot revive stale owners.
 pub struct Cache {
     frames: [Frame; 4],
+    health: [Option<(u64, u32, f32, Health)>; 4],
     known: [bool; 4],
     ages: [f32; 4],
     retired: [u64; 4],
@@ -285,6 +362,7 @@ impl Cache {
     pub const fn new() -> Self {
         Self {
             frames: [Frame::EMPTY; 4],
+            health: [None; 4],
             known: [false; 4],
             ages: [0.0; 4],
             retired: [0; 4],
@@ -301,6 +379,9 @@ impl Cache {
         } else {
             1.5
         };
+        for (_, _, age, _) in self.health.iter_mut().flatten() {
+            *age += delta;
+        }
         for age in &mut self.ages {
             *age = (*age + delta).min(10.0);
         }
@@ -315,6 +396,20 @@ impl Cache {
             return false;
         }
         let i = f.slot as usize;
+        // HP has its own sequence and expiry. It must never refresh DPS or buildup.
+        if f.health.count > 0 {
+            if self
+                .owner(f.slot)
+                .is_none_or(|owner| owner.epoch != f.epoch)
+                || self.health[i].is_some_and(|(epoch, seq, _, _)| {
+                    epoch == f.epoch && f.sequence.wrapping_sub(seq) as i32 <= 0
+                })
+            {
+                return false;
+            }
+            self.health[i] = Some((f.epoch, f.sequence, 0.0, f.health));
+            return true;
+        }
         if self.known[i] {
             let old = &self.frames[i];
             if old.epoch == f.epoch {
@@ -340,6 +435,25 @@ impl Cache {
         } else {
             None
         }
+    }
+    pub fn vitals(
+        &self,
+        slot: u8,
+        network: u16,
+        species: u16,
+    ) -> Option<(i32, Option<&[(i16, i16); 7]>)> {
+        let owner = self.owner(slot)?;
+        let (epoch, _, age, health) = self.health[slot as usize].as_ref()?;
+        if *epoch != owner.epoch || *age >= 0.5 {
+            return None;
+        }
+        let i = health.entries[..health.count as usize]
+            .iter()
+            .position(|&(id, kind, _)| (id, kind) == (network, species))?;
+        Some((
+            health.entries[i].2,
+            health.buildup.as_ref().map(|rows| &rows[i]),
+        ))
     }
     pub fn leader(&self) -> Option<&Frame> {
         (0..4).find_map(|i| self.owner(i))
